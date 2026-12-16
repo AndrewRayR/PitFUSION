@@ -24,13 +24,14 @@ PUBLIC = ROOT / "public"
 LOVAT_API_BASE = "https://api.lovat.app"
 MAX_RESPONSE_BYTES = 1_000_000
 ALLOWED_ORIGINS = {"http://localhost:8080", "http://127.0.0.1:8080"}
-LOVAT_CACHE_SECONDS = max(60, int(os.getenv("LOVAT_CACHE_SECONDS", "300")))
+LOVAT_CACHE_SECONDS = 300
 MIN_API_REQUEST_INTERVAL = 3.1
 
 _TEAM_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _CACHE_LOCK = threading.Lock()
 _API_LOCK = threading.Lock()
 _LAST_API_REQUEST = 0.0
+_NEXT_API_REQUEST_AT = 0.0
 
 METRIC_LABELS = (
     ("totalPoints", "Avg points"),
@@ -78,7 +79,7 @@ def _error_reason(status: int) -> str:
 
 def _fetch_team_metrics(team: str) -> dict[str, Any]:
     """Fetch one team's Lovat category averages with shared cache and rate limit."""
-    global _LAST_API_REQUEST
+    global _LAST_API_REQUEST, _NEXT_API_REQUEST_AT
     now = time.monotonic()
     with _CACHE_LOCK:
         cached = _TEAM_CACHE.get(team)
@@ -86,7 +87,7 @@ def _fetch_team_metrics(team: str) -> dict[str, Any]:
             return cached[1]
 
     api_key = os.getenv("LOVAT_API_KEY", "").strip()
-    if not api_key or api_key.lower().startswith("your_"):
+    if not api_key or api_key.lower().startswith(("your_", "lvt-your_", "lvt_your_")):
         return {"_error": "internet_auth_missing"}
 
     # Lovat asks API-key clients to leave at least three seconds between requests.
@@ -98,7 +99,7 @@ def _fetch_team_metrics(team: str) -> dict[str, Any]:
             if cached and now - cached[0] < LOVAT_CACHE_SECONDS:
                 return cached[1]
 
-        wait = MIN_API_REQUEST_INTERVAL - (now - _LAST_API_REQUEST)
+        wait = max(MIN_API_REQUEST_INTERVAL - (now - _LAST_API_REQUEST), _NEXT_API_REQUEST_AT - now)
         if wait > 0:
             time.sleep(wait)
 
@@ -138,6 +139,7 @@ def _fetch_team_metrics(team: str) -> dict[str, Any]:
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
                 if retry_after and retry_after.isdigit():
                     result["retryAfterSeconds"] = int(retry_after)
+                    _NEXT_API_REQUEST_AT = time.monotonic() + int(retry_after)
         except (URLError, TimeoutError, UnicodeDecodeError, OSError):
             result = {"_error": "internet_api_error"}
 
@@ -162,7 +164,7 @@ def _make_opponent(team: str, metrics: dict[str, Any]) -> dict[str, Any]:
         "team": team,
         "summary": "Lovat scouting averages — " + (" · ".join(summary_values) if summary_values else "Metrics unavailable"),
         "tags": tags,
-        "notes": "",
+        "notes": "Aggregated Lovat category metrics; scope follows this API key account Lovat source filters.",
         "metrics": {key: metrics[key] for key, _, value in present},
     }
 
@@ -179,6 +181,8 @@ def fetch_lovat_intel(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]
         return 400, {"available": False, "reason": "invalid_match"}
     if not re.fullmatch(r"\d{1,5}", team):
         return 400, {"available": False, "reason": "invalid_team"}
+    if not opponents_raw:
+        return 200, {"available": False, "reason": "no_opponents", "opponents": [], "matchKey": match_key}
     if not re.fullmatch(r"\d{1,5}(,\d{1,5}){0,2}", opponents_raw):
         return 400, {"available": False, "reason": "invalid_opponents"}
 

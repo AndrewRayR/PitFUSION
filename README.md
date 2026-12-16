@@ -14,10 +14,10 @@ Cloudflare Worker; API keys are held server-side, so nothing sensitive is in the
 ## Run your own copy
 
 Download or clone the repository and run **`public/Start PitFUSION.bat`** on Windows. It
-starts the local web server and the optional Lovat/Meshtastic bridge. On first launch,
+starts the local dashboard server and its loopback-only Lovat API proxy. On first launch,
 open **⚙ Settings** and enter your own Nexus and Blue Alliance API keys (a YouTube Data
-API key is optional — it's only used to auto-detect a live webcast). Browser keys are stored
-only in localStorage; bridge and sender secrets belong in the ignored **`.env`** file.
+API key is optional — it's only used to auto-detect a live webcast). Lovat credentials belong
+only in the ignored **`.env`** file; they are never sent to the browser.
 
 Full guide: **[docs/self-hosting.md](docs/self-hosting.md)**.
 
@@ -41,22 +41,27 @@ with your keys).
 PitFUSION's Lovat integration adds a dedicated **Lovat** tab with opponent intel for
 up to the next three matches, pinned strategy notes, an optional five-minute-before-queue
 popup, and a post-qualification alliance-captain tracker. The integration supports two
-sources: a local **Meshtastic bridge** (the default) and an optional internet endpoint.
+sources: **Internet** (the default, through the dashboard device's private local proxy) or an
+optional local **Meshtastic bridge**.
 
-### Meshtastic setup
+### Internet Lovat setup (default)
 
-1. Copy **`.env.example`** to **`.env`**.
-2. Set `TBA_KEY`, `TBA_EVENT_KEY`, `PIT_TEAM_NUMBER`, and a random `INTEL_HMAC_SECRET`.
-3. Set `MESHTASTIC_PORT` to the serial port used by the pit-side Meshtastic node.
-4. Install the bridge dependencies with `python -m pip install -r tools/requirements.txt`.
-5. Start **`public/Start PitFUSION.bat`**. The bridge listens on
-   `http://localhost:8090/api/next-match-intel` and the web app listens on port 8080.
+1. Copy **`.env.example`** to the repository root as **`.env`**.
+2. Set `LOVAT_API_KEY` and `LOVAT_EXPORT_URL` in `.env`. The URL must be HTTPS and may use
+   `{event_key}`, `{match_key}`, `{team}`, and `{teams}` placeholders. The export must return
+   JSON containing an `opponents` array (or a list of opponent rows).
+3. Run **`public/Start PitFUSION.bat`**. It serves the dashboard at `http://localhost:8080/`
+   and the private Lovat proxy at `http://localhost:8080/api/lovat`.
 
-For an internet-connected sender node, configure `LOVAT_API_KEY` and
-`LOVAT_EXPORT_URL` in its private `.env`, then run `python tools/lovat_mesh_sender.py`.
-The sender expects the configured Lovat export to return an `opponents` array (or a list
-of opponent rows). It signs payloads before sending them over Meshtastic, and the bridge
-rejects stale, mismatched, or invalidly signed payloads.
+The local service binds only to `127.0.0.1`, validates the browser origin and Host header,
+keeps the Lovat key server-side, and does not enable cross-origin access. The actual Lovat
+export URL and response schema must match the endpoint supplied by your Lovat account.
+
+### Optional Meshtastic setup
+
+The radio bridge and sender remain separate optional components. Their simulator and
+transport configuration is documented in `.env.example`; the standard launcher no longer
+starts the bridge automatically.
 
 The frontend `public/config.js` contains only non-secret Lovat settings. Do **not** put a
 real Lovat API key in that file; `.env` is ignored by Git for bridge/sender secrets.
@@ -68,7 +73,7 @@ The bridge and sender include simulator switches for testing without a live radi
 `SENDER_SIMULATOR_MODE=true` plus `SENDER_SIMULATOR_NO_RADIO=true` to exercise the
 transport and validation logic without Meshtastic hardware.
 
-The local bridge only accepts browser requests from `BRIDGE_ALLOWED_ORIGINS` (default:
+The optional radio bridge only accepts browser requests from `BRIDGE_ALLOWED_ORIGINS` (default:
 the hosted PitFUSION site, localhost development origins, and `null` for a file-opened
 dashboard). Add your exact self-hosted dashboard origin to that comma-separated setting.
 The HTTP `/api/simulate` POST endpoint is disabled unless `BRIDGE_SIMULATOR_MODE=true`.
@@ -77,10 +82,10 @@ unavailable; sample scouting claims are used only when sender simulator mode is 
 
 ### Regression tests
 
-Run the bridge/sender regression suite from the repository root:
+Run the local Lovat proxy tests from the repository root:
 
 ```powershell
-python -m unittest discover -s tools -p "test_*.py"
+python -m unittest tools.test_lovat_local_server
 ```
 
 ## Credits

@@ -13,7 +13,7 @@ if not exist "%ROOT%\tools\local_server.py" (
 )
 if not exist "%ROOT%\.env" (
   echo [WARN] No .env file found. The dashboard will start, but Lovat Internet mode will report that it is not configured.
-  echo         Copy .env.example to .env and set LOVAT_EXPORT_URL and LOVAT_API_KEY.
+  echo         Copy .env.example to .env and set LOVAT_API_KEY (an lvt- API key).
 )
 start "" "http://localhost:8080/"
 cd /d "%ROOT%"

@@ -52,19 +52,19 @@ export default {
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response('Not found', { status: 404 });
     }
 
+    if (!originAllowed(request)) return new Response('Forbidden', { status: 403 });
     if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        status: 204,
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
-          'Access-Control-Allow-Headers': '*',
-          'Access-Control-Max-Age': '86400',
-        },
-      });
+      const origin = request.headers.get('Origin');
+      const headers = {
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Accept',
+        'Access-Control-Max-Age': '86400',
+        'Vary': 'Origin',
+      };
+      if (origin) headers['Access-Control-Allow-Origin'] = origin;
+      return new Response(null, { status: 204, headers });
     }
     if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
-    if (!originAllowed(request)) return new Response('Forbidden', { status: 403 });
 
     const route = ROUTES[prefix];
     // Only routes that declare `env` need a secret — e.g. /api/statbotics is keyless
@@ -128,7 +128,11 @@ export default {
     }
 
     const out = new Response(response.body, response);
-    out.headers.set('Access-Control-Allow-Origin', '*');
+    const origin = request.headers.get('Origin');
+    if (origin) {
+      out.headers.set('Access-Control-Allow-Origin', origin);
+      out.headers.append('Vary', 'Origin');
+    }
     return out;
   },
 };

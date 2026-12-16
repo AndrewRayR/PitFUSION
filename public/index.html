@@ -2049,8 +2049,7 @@ function isLocalLovatTestEnvironment(){
 }
 function simulatedLovatMatch(){
   const team=String(C.team||'88');
-  const red=['88','190','254'], blue=['971','1678',' frc'];
-  blue[2]='4414';
+  const red=['88','190','254'], blue=['971','1678','4414'];
   if(!red.includes(team)&&!blue.includes(team)) red[0]=team;
   const redKeys=red.map(t=>'frc'+t), blueKeys=blue.map(t=>'frc'+t);
   const isRed=red.includes(team);

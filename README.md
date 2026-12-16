@@ -78,8 +78,9 @@ The optional radio bridge only accepts browser requests from `BRIDGE_ALLOWED_ORI
 the hosted PitFUSION site, localhost development origins, and `null` for a file-opened
 dashboard). Add your exact self-hosted dashboard origin to that comma-separated setting.
 The HTTP `/api/simulate` POST endpoint is disabled unless `BRIDGE_SIMULATOR_MODE=true`.
-If `LOVAT_EXPORT_URL` is missing or unavailable, opponent records are explicitly marked
-unavailable; sample scouting claims are used only when sender simulator mode is enabled.
+If `LOVAT_API_KEY` is missing, rejected, or lacks permission to read the selected scouting
+sources, opponent records are explicitly marked unavailable. The dashboard never invents
+scouting metrics.
 
 ### Regression tests
 
@@ -93,7 +94,7 @@ python -m unittest tools.test_lovat_local_server
 
 Powered by [The Blue Alliance](https://www.thebluealliance.com/) · data from
 [Nexus](https://frc.nexus/) · EPA from [Statbotics](https://www.statbotics.io/) ·
-Lovat opponent intelligence via the optional Meshtastic bridge · inspired by
+Lovat opponent intelligence via the official API · optional Meshtastic bridge · inspired by
 [Pulse](https://pulsefrc.app/). Home team: [Team 88 TJ²](https://www.tj2.org/).
 
 ## License

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request
 
-import local_server
+from tools import local_server
 
 
 class FakeResponse:
@@ -43,7 +43,7 @@ class LovatLocalProxyTests(unittest.TestCase):
     def test_calls_official_lovat_category_endpoint_with_bearer_key(self):
         os.environ["LOVAT_API_KEY"] = "lvt-private-test-key"
         payload = {"totalPoints": 42.5, "autoPoints": 11.0, "accuracy": 0.82}
-        with patch("local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
+        with patch("tools.local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
             result = local_server._fetch_team_metrics("190")
 
         self.assertEqual(result, payload)
@@ -71,7 +71,7 @@ class LovatLocalProxyTests(unittest.TestCase):
             "team": ["88"],
             "opponents": ["190,254,971"],
         }
-        with patch("local_server._fetch_team_metrics", return_value=metrics):
+        with patch("tools.local_server._fetch_team_metrics", return_value=metrics):
             status, body = local_server.fetch_lovat_intel(query)
 
         self.assertEqual(status, 200)
@@ -88,7 +88,7 @@ class LovatLocalProxyTests(unittest.TestCase):
             "team": ["88"],
             "opponents": ["190,254,971"],
         }
-        with patch("local_server._fetch_team_metrics", return_value={"_error": "no_lovat_data"}):
+        with patch("tools.local_server._fetch_team_metrics", return_value={"_error": "no_lovat_data"}):
             status, body = local_server.fetch_lovat_intel(query)
 
         self.assertEqual(status, 200)
@@ -109,7 +109,7 @@ class LovatLocalProxyTests(unittest.TestCase):
     def test_caches_team_metrics_between_dashboard_polls(self):
         os.environ["LOVAT_API_KEY"] = "lvt-private-test-key"
         payload = {"totalPoints": 42.5}
-        with patch("local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
+        with patch("tools.local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
             first = local_server._fetch_team_metrics("190")
             second = local_server._fetch_team_metrics("190")
 

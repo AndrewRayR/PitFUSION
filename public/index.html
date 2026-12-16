@@ -1753,6 +1753,20 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
           <button class="s-btn" onclick="fetchLovatIntel()">Refresh Intel</button>
           <span class="lov-meta" id="lovat-last-updated">Last updated: --</span>
         </div>
+        <div id="lovat-dev-test" style="display:none;margin:10px 0;padding:10px;border:1px dashed var(--yellow);border-radius:8px">
+          <div class="sbl" style="margin:0 0 6px;color:var(--yellow)">DEVELOPER TEST MODE — SIMULATED MATCH</div>
+          <div class="lov-meta" style="margin-bottom:8px">Synthetic event/match data is isolated from live Nexus/TBA data. Lovat API checks still call the real local proxy and require your own .env key.</div>
+          <div class="lov-toolbar">
+            <button class="s-btn" onclick="startLovatTestMode()">Load simulated match</button>
+            <button class="s-btn" onclick="triggerLovatTestPopup()">Trigger 5-minute popup</button>
+            <button class="s-btn" onclick="testLovatApiConnection()">Test real Lovat API</button>
+            <button class="s-btn" onclick="resetLovatTestMode()">Exit test mode</button>
+          </div>
+          <div class="lov-toolbar" style="margin-top:8px">
+            <label class="lov-meta">API test team <input id="lovat-test-team" value="190" inputmode="numeric" style="width:76px;padding:5px;background:var(--bg);color:var(--text);border:1px solid var(--border2);border-radius:4px"></label>
+            <span id="lovat-test-status" class="lov-meta">Test mode inactive</span>
+          </div>
+        </div>
         <div class="lov-toolbar" style="margin-top:6px">
           <span class="lov-meta" id="lovat-stale">Status: waiting</span>
           <span class="lov-meta" id="lovat-mode">Mode: --</span>
@@ -2026,6 +2040,77 @@ let lovatAutoPopupShownMatchKey = null;
 let lovatAutoPopupMatchKey = null;
 let lovatLastUpdatedAt = null;
 let lovatLastSource = null;
+let lovatTestMode = false;
+let lovatTestQueueAt = null;
+const LOVAT_TEST_EVENT = '2026test';
+const LOVAT_TEST_MATCH = '2026test_qm1';
+function isLocalLovatTestEnvironment(){
+  return ['localhost','127.0.0.1'].includes(location.hostname) && location.port==='8080';
+}
+function simulatedLovatMatch(){
+  const team=String(C.team||'88');
+  const red=['88','190','254'], blue=['971','1678',' frc'];
+  blue[2]='4414';
+  if(!red.includes(team)&&!blue.includes(team)) red[0]=team;
+  const redKeys=red.map(t=>'frc'+t), blueKeys=blue.map(t=>'frc'+t);
+  const isRed=red.includes(team);
+  const raw={key:LOVAT_TEST_MATCH,comp_level:'qm',match_number:1,alliances:{red:{team_keys:redKeys},blue:{team_keys:blueKeys}},time:Math.floor(Date.now()/1000)+600,predicted_time:Math.floor(Date.now()/1000)+600};
+  return {raw,matchKey:LOVAT_TEST_MATCH,label:'SIMULATED Qualification 1',withTeams:(isRed?red:blue).filter(t=>t!==team),oppTeams:isRed?blue:red,myAlliance:isRed?'red':'blue',simulated:true};
+}
+function startLovatTestMode(){
+  if(!isLocalLovatTestEnvironment()) return;
+  lovatTestMode=true;
+  lovatTestQueueAt=Date.now()+600000;
+  lovatIntelCache={};
+  lovatAutoPopupDismissedMatchKey=null;
+  lovatAutoPopupShownMatchKey=null;
+  const status=document.getElementById('lovat-test-status');
+  if(status) status.textContent='SIMULATED match loaded — no live event data changed';
+  fetchLovatIntel();
+}
+function triggerLovatTestPopup(){
+  if(!lovatTestMode) startLovatTestMode();
+  if(!lovatTestMode) return;
+  lovatTestQueueAt=Date.now()+299000;
+  lovatAutoPopupDismissedMatchKey=null;
+  lovatAutoPopupShownMatchKey=null;
+  updateLovatAutoOpen();
+  const status=document.getElementById('lovat-test-status');
+  if(status) status.textContent='SIMULATED queue time set to 4:59 — popup threshold exercised';
+}
+function resetLovatTestMode(){
+  lovatTestMode=false;
+  lovatTestQueueAt=null;
+  lovatIntelCache={};
+  lovatIntelState={available:false,reason:'not_checked',opponents:[],matchKey:null,tbaNextMatchKey:null};
+  lovatAutoPopupDismissedMatchKey=null;
+  lovatAutoPopupShownMatchKey=null;
+  const overlay=document.getElementById('lovat-popup-overlay');
+  if(overlay) overlay.classList.remove('show');
+  const status=document.getElementById('lovat-test-status');
+  if(status) status.textContent='Test mode inactive — live data path restored';
+  renderLovatPanel();
+}
+async function testLovatApiConnection(){
+  const status=document.getElementById('lovat-test-status');
+  const team=String(document.getElementById('lovat-test-team')?.value||'').trim();
+  if(!/^\\d{1,5}$/.test(team)){if(status)status.textContent='Enter a valid numeric FRC team number';return;}
+  if(!isLocalLovatTestEnvironment()){if(status)status.textContent='Run the local launcher to test the private proxy';return;}
+  if(status)status.textContent='Calling official Lovat API through the local proxy…';
+  try{
+    const url=new URL(INTEL_CFG.internetEndpoint,location.origin);
+    url.searchParams.set('eventKey',LOVAT_TEST_EVENT);
+    url.searchParams.set('matchKey',LOVAT_TEST_MATCH);
+    url.searchParams.set('team',String(C.team||'88'));
+    url.searchParams.set('opponents',team);
+    const response=await fetch(url.toString(),{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok) throw new Error(data?.reason||('HTTP '+response.status));
+    if(data.available) status.textContent='API reachable; real Lovat metrics returned for team '+team;
+    else status.textContent='Proxy reachable; Lovat response: '+(data.reason||'no data');
+  }catch(err){if(status)status.textContent='API test failed: '+String(err?.message||err);}
+}
+
 
 // ── SETUP PAGE ───────────────────────────────────────────────────────────────
 
@@ -3042,6 +3127,7 @@ function compLabel(m){
 }
 
 function getMyUpcomingMatches(limit=3){
+  if(lovatTestMode) return [simulatedLovatMatch()].slice(0,limit);
   if(!tbaMx?.length||!C.team) return [];
   const me=`frc${C.team}`;
   return tbaMx
@@ -3077,6 +3163,7 @@ function getNextMatchContext(){
 }
 
 function getNextQueueCountdownMs(expectedMatch){
+  if(lovatTestMode && expectedMatch?.simulated && lovatTestQueueAt!=null) return lovatTestQueueAt-Date.now();
   if(!nxData?.matches?.length||!expectedMatch?.raw) return null;
   const SKIP=new Set(['Completed','On field']);
   const raw=expectedMatch.raw;
@@ -3598,6 +3685,8 @@ async function fMyYear(){
 async function fMyAdv(){ sbMyAdv=await getAdvancement(C.team); }
 
 async function init(){
+  const devTest=document.getElementById('lovat-dev-test');
+  if(devTest && isLocalLovatTestEnvironment()) devTest.style.display='block';
   document.getElementById('hdr-team').textContent='#'+C.team;
   resetPitMap();
   // Listen on both candidates — which one scrolls flips with the layout

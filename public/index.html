@@ -3005,6 +3005,7 @@ function intelWarningMessage(reason){
     not_checked:'Waiting for opponent intel…',
     bridge_unreachable:'Opponent intel bridge is unreachable',
     internet_not_configured:'Internet intel endpoint is not configured',
+    local_proxy_required:'Start PitFUSION with the local launcher to enable the private Lovat API connection',
     internet_auth_missing:'Lovat API key is missing from the local .env file',
     internet_unauthorized:'Lovat rejected the API key — check that it is valid',
     internet_forbidden:'Lovat denied access — verify your team and API-key permissions',
@@ -3324,6 +3325,9 @@ function updateLovatAutoOpen(){
 async function fetchInternetIntelForMatch(ctx){
   if(!INTEL_CFG.internetEndpoint){
     return {available:false,reason:'internet_not_configured',opponents:[],matchKey:ctx.matchKey,tbaNextMatchKey:ctx.matchKey};
+  }
+  if(!['localhost','127.0.0.1'].includes(location.hostname)||location.port!=='8080'){
+    return {available:false,reason:'local_proxy_required',opponents:[],matchKey:ctx.matchKey,tbaNextMatchKey:ctx.matchKey};
   }
   // Relative /api/lovat is served by the loopback service on this dashboard device.
   // Credentials stay in the local server's private .env file and are never sent here.

@@ -120,6 +120,10 @@ class PitFUSIONHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        # Bind + Host validation protects against DNS-rebinding access from websites.
+        if self.headers.get("Host", "").lower() not in {"localhost:8080", "127.0.0.1:8080"}:
+            self._json(403, {"available": False, "reason": "host_not_allowed"})
+            return
         if self.path.split("?", 1)[0] == "/api/lovat":
             origin = self.headers.get("Origin")
             if origin and origin not in ALLOWED_ORIGINS:

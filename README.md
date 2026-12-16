@@ -29,7 +29,7 @@ Full guide: **[docs/self-hosting.md](docs/self-hosting.md)**.
 | `worker.js` | The Cloudflare Worker. Runs only for `/api/*` (`run_worker_first`); proxies `/api/nexus/*`, `/api/tba/*`, `/api/youtube/*` to the real APIs, injecting keys from secrets. |
 | `wrangler.toml`, `.dev.vars.example` | Worker config; the three hosted secrets are `NEXUS_API_KEY`, `TBA_API_KEY`, `YOUTUBE_API_KEY`. |
 | `tools/` | Lovat/Meshtastic pit-side bridge, internet-side sender, and Python dependencies. |
-| `.env.example` | Example bridge/sender environment configuration; copy to `.env` and keep `.env` uncommitted. |
+| `.env.example` | Example local Lovat API key and optional bridge/sender environment configuration; copy to `.env` and keep `.env` uncommitted. |
 | `docs/` | Self-hosting guide, custom-theme guide, the hosting-migration design doc. |
 
 One codebase runs both ways: it detects **hosted** mode on `pitfusion.com` / `*.workers.dev`
@@ -47,15 +47,16 @@ optional local **Meshtastic bridge**.
 ### Internet Lovat setup (default)
 
 1. Copy **`.env.example`** to the repository root as **`.env`**.
-2. Set `LOVAT_API_KEY` and `LOVAT_EXPORT_URL` in `.env`. The URL must be HTTPS and may use
-   `{event_key}`, `{match_key}`, `{team}`, and `{teams}` placeholders. The export must return
-   JSON containing an `opponents` array (or a list of opponent rows).
+2. Create an `lvt-` API key in Lovat Manager and set `LOVAT_API_KEY` in `.env`.
+   Lovat's official API returns team category metrics; the proxy requests
+   `/v1/analysis/category/team/{team}` for each opponent.
 3. Run **`public/Start PitFUSION.bat`**. It serves the dashboard at `http://localhost:8080/`
    and the private Lovat proxy at `http://localhost:8080/api/lovat`.
 
 The local service binds only to `127.0.0.1`, validates the browser origin and Host header,
-keeps the Lovat key server-side, and does not enable cross-origin access. The actual Lovat
-export URL and response schema must match the endpoint supplied by your Lovat account.
+keeps the Lovat key server-side, and does not enable cross-origin access. The API key must belong to a verified Lovat team and have permission to read the selected
+scouting sources. Lovat applies source-team and source-tournament visibility rules to these
+metrics, so the dashboard only displays data the key's account is authorized to see.
 
 ### Optional Meshtastic setup
 
@@ -64,7 +65,7 @@ transport configuration is documented in `.env.example`; the standard launcher n
 starts the bridge automatically.
 
 The frontend `public/config.js` contains only non-secret Lovat settings. Do **not** put a
-real Lovat API key in that file; `.env` is ignored by Git for bridge/sender secrets.
+real Lovat API key in that file; `.env` is ignored by Git and read only by the local server.
 
 ### Simulator mode
 

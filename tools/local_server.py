@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Local, loopback-only PitFUSION server with a private Lovat API proxy.
+"""Loopback-only PitFUSION server and private proxy to the official Lovat API.
 
-The browser talks to /api/lovat on this same device. Lovat credentials and the
-configured export URL remain in the root .env file and are never sent to clients.
+The browser calls /api/lovat on this device. The Lovat API key remains in the
+repository-root .env file and is never sent to the browser.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -18,8 +21,27 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "public"
+LOVAT_API_BASE = "https://api.lovat.app"
 MAX_RESPONSE_BYTES = 1_000_000
 ALLOWED_ORIGINS = {"http://localhost:8080", "http://127.0.0.1:8080"}
+LOVAT_CACHE_SECONDS = max(60, int(os.getenv("LOVAT_CACHE_SECONDS", "300")))
+MIN_API_REQUEST_INTERVAL = 3.1
+
+_TEAM_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_CACHE_LOCK = threading.Lock()
+_API_LOCK = threading.Lock()
+_LAST_API_REQUEST = 0.0
+
+METRIC_LABELS = (
+    ("totalPoints", "Avg points"),
+    ("autoPoints", "Auto points"),
+    ("teleopPoints", "Teleop points"),
+    ("accuracy", "Accuracy"),
+    ("driverAbility", "Driver ability"),
+    ("defenseEffectiveness", "Defense effectiveness"),
+    ("feedingRate", "Feeding rate"),
+    ("scoringRate", "Scoring rate"),
+)
 
 
 def load_private_env(path: Path = ROOT / ".env") -> None:
@@ -39,66 +61,164 @@ def load_private_env(path: Path = ROOT / ".env") -> None:
             os.environ[key] = value
 
 
-def build_lovat_url(template: str, event_key: str, match_key: str, team: str, opponents: str) -> str:
-    values = {
-        "event_key": quote(event_key, safe=""),
-        "match_key": quote(match_key, safe=""),
-        "team": quote(team, safe=""),
-        "teams": quote(opponents, safe=""),
-    }
-    url = template.format(**values)
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("LOVAT_EXPORT_URL must be a valid HTTPS URL without embedded credentials")
-    return url
+def _one(query: dict[str, list[str]], name: str) -> str:
+    values = query.get(name, [])
+    return values[0].strip() if values else ""
 
 
-def fetch_lovat_export(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
-    template = os.getenv("LOVAT_EXPORT_URL", "").strip()
+def _error_reason(status: int) -> str:
+    return {
+        400: "lovat_bad_request",
+        401: "internet_unauthorized",
+        403: "internet_forbidden",
+        404: "lovat_endpoint_not_found",
+        429: "internet_rate_limited",
+    }.get(status, "internet_api_error")
+
+
+def _fetch_team_metrics(team: str) -> dict[str, Any]:
+    """Fetch one team's Lovat category averages with shared cache and rate limit."""
+    global _LAST_API_REQUEST
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _TEAM_CACHE.get(team)
+        if cached and now - cached[0] < LOVAT_CACHE_SECONDS:
+            return cached[1]
+
     api_key = os.getenv("LOVAT_API_KEY", "").strip()
-    if not template:
-        return 503, {"available": False, "reason": "internet_not_configured"}
-    if not api_key:
-        return 503, {"available": False, "reason": "internet_auth_missing"}
+    if not api_key or api_key.lower().startswith("your_"):
+        return {"_error": "internet_auth_missing"}
 
-    def one(name: str) -> str:
-        values = query.get(name, [])
-        return values[0].strip() if values else ""
+    # Lovat asks API-key clients to leave at least three seconds between requests.
+    # Serialize all outbound calls, including requests arriving from parallel match polls.
+    with _API_LOCK:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _TEAM_CACHE.get(team)
+            if cached and now - cached[0] < LOVAT_CACHE_SECONDS:
+                return cached[1]
 
-    event_key, match_key, team, opponents = (one(k) for k in ("eventKey", "matchKey", "team", "opponents"))
+        wait = MIN_API_REQUEST_INTERVAL - (now - _LAST_API_REQUEST)
+        if wait > 0:
+            time.sleep(wait)
+
+        url = f"{LOVAT_API_BASE}/v1/analysis/category/team/{quote(team, safe='')}"
+        request = Request(url, headers={
+            "Accept": "application/json",
+            "Authorization": "Bearer " + api_key,
+            "X-Lovat-Error-Format": "json-v1",
+            "User-Agent": "PitFUSION-local/1.0",
+        })
+        _LAST_API_REQUEST = time.monotonic()
+        try:
+            with urlopen(request, timeout=15) as response:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    result = {"_error": "lovat_response_too_large"}
+                else:
+                    decoded = raw.decode("utf-8").strip()
+                    try:
+                        data = json.loads(decoded)
+                    except json.JSONDecodeError:
+                        data = decoded
+                    if data == "NO_DATA_FOR_TEAM":
+                        result = {"_error": "no_lovat_data"}
+                    elif isinstance(data, dict) and data.get("error"):
+                        result = {"_error": str(data["error"])}
+                    elif isinstance(data, dict) and any(
+                        isinstance(value, (int, float)) and math.isfinite(value)
+                        for value in data.values()
+                    ):
+                        result = data
+                    else:
+                        result = {"_error": "no_lovat_data"}
+        except HTTPError as exc:
+            result = {"_error": _error_reason(exc.code)}
+            if exc.code == 429:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                if retry_after and retry_after.isdigit():
+                    result["retryAfterSeconds"] = int(retry_after)
+        except (URLError, TimeoutError, UnicodeDecodeError, OSError):
+            result = {"_error": "internet_api_error"}
+
+        cache_seconds = LOVAT_CACHE_SECONDS if "_error" not in result else 20
+        with _CACHE_LOCK:
+            _TEAM_CACHE[team] = (time.monotonic(), result)
+        return result
+
+
+def _fmt_metric(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return f"{value:.1f}"
+
+
+def _make_opponent(team: str, metrics: dict[str, Any]) -> dict[str, Any]:
+    values = [(key, label, _fmt_metric(metrics.get(key))) for key, label in METRIC_LABELS]
+    present = [(key, label, value) for key, label, value in values if value is not None]
+    summary_values = [f"{label}: {value}" for _, label, value in present[:4]]
+    tags = [f"{label}: {value}" for _, label, value in present[4:7]]
+    return {
+        "team": team,
+        "summary": "Lovat scouting averages — " + (" · ".join(summary_values) if summary_values else "Metrics unavailable"),
+        "tags": tags,
+        "notes": "",
+        "metrics": {key: metrics[key] for key, _, value in present},
+    }
+
+
+def fetch_lovat_intel(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+    event_key = _one(query, "eventKey")
+    match_key = _one(query, "matchKey")
+    team = _one(query, "team")
+    opponents_raw = _one(query, "opponents")
+
     if not re.fullmatch(r"[a-zA-Z0-9_-]{2,32}", event_key):
         return 400, {"available": False, "reason": "invalid_event"}
     if not re.fullmatch(r"[a-zA-Z0-9_-]{2,64}", match_key):
         return 400, {"available": False, "reason": "invalid_match"}
     if not re.fullmatch(r"\d{1,5}", team):
         return 400, {"available": False, "reason": "invalid_team"}
-    if not re.fullmatch(r"\d{1,5}(,\d{1,5}){0,2}", opponents):
+    if not re.fullmatch(r"\d{1,5}(,\d{1,5}){0,2}", opponents_raw):
         return 400, {"available": False, "reason": "invalid_opponents"}
 
-    try:
-        url = build_lovat_url(template, event_key, match_key, team, opponents)
-    except (KeyError, ValueError):
-        return 500, {"available": False, "reason": "invalid_lovat_configuration"}
+    opponents: list[dict[str, Any]] = []
+    failures: list[str] = []
+    for opponent_team in opponents_raw.split(","):
+        metrics = _fetch_team_metrics(opponent_team)
+        if "_error" in metrics:
+            failures.append(str(metrics["_error"]))
+            continue
+        opponents.append(_make_opponent(opponent_team, metrics))
 
-    request = Request(url, headers={
-        "Accept": "application/json",
-        "Authorization": "Bearer " + api_key,
-        "User-Agent": "PitFUSION-local/1.0",
-    })
-    try:
-        with urlopen(request, timeout=12) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES:
-                return 502, {"available": False, "reason": "lovat_response_too_large"}
-            data = json.loads(raw.decode("utf-8"))
-            if not isinstance(data, (dict, list)):
-                return 502, {"available": False, "reason": "invalid_lovat_response"}
-            return 200, data
-    except HTTPError as exc:
-        # Do not forward upstream response bodies; they can contain sensitive details.
-        return 502, {"available": False, "reason": "lovat_upstream_error", "upstream_status": exc.code}
-    except (URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError, OSError):
-        return 502, {"available": False, "reason": "lovat_upstream_unreachable"}
+    if not opponents:
+        reason = failures[0] if failures else "no_lovat_data"
+        return 200, {
+            "available": False,
+            "reason": reason,
+            "opponents": [],
+            "matchKey": match_key,
+            "tbaNextMatchKey": match_key,
+        }
+
+    # Missing rows stay explicit; they are never replaced with fabricated metrics.
+    found = {row["team"] for row in opponents}
+    for opponent_team in opponents_raw.split(","):
+        if opponent_team not in found:
+            opponents.append({
+                "team": opponent_team,
+                "summary": "No Lovat scouting data available for this team",
+                "tags": [],
+                "notes": "",
+            })
+
+    return 200, {
+        "available": True,
+        "reason": "ok",
+        "opponents": opponents,
+        "matchKey": match_key,
+        "tbaNextMatchKey": match_key,
+    }
 
 
 class PitFUSIONHandler(SimpleHTTPRequestHandler):
@@ -130,7 +250,7 @@ class PitFUSIONHandler(SimpleHTTPRequestHandler):
                 self._json(403, {"available": False, "reason": "origin_not_allowed"})
                 return
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-            status, data = fetch_lovat_export(query)
+            status, data = fetch_lovat_intel(query)
             self._json(status, data)
             return
         if self.path.startswith("/api/"):
@@ -150,7 +270,7 @@ def main() -> None:
     load_private_env()
     server = ThreadingHTTPServer(("127.0.0.1", 8080), PitFUSIONHandler)
     print("PitFUSION local server: http://localhost:8080/")
-    print("Lovat proxy: http://localhost:8080/api/lovat")
+    print("Lovat API proxy: http://localhost:8080/api/lovat")
     print("Bound to 127.0.0.1 only; Lovat credentials remain server-side.")
     try:
         server.serve_forever()

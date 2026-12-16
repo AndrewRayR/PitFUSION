@@ -155,12 +155,16 @@ def parse_lovat_opponents(raw: Any, opponent_teams: List[str]) -> List[Dict[str,
 
 
 def fetch_lovat_opponents(config: SenderConfig, event_key: str, match_key: str, opponent_teams: List[str]) -> List[Dict[str, Any]]:
-    if config.simulator_mode or not config.lovat_export_url:
+    if config.simulator_mode:
         return [
             {"t": int(opponent_teams[0]), "s": "Auto high, fast cycles", "tg": ["fast-cycler"], "n": "Protect source lane"},
             {"t": int(opponent_teams[1]), "s": "Defense capable", "tg": ["defense"], "n": "Force congestion"},
             {"t": int(opponent_teams[2]), "s": "Strong endgame", "tg": ["high-endgame"], "n": "Primary threat"},
         ]
+
+    # Never substitute synthetic scouting claims for a missing production export.
+    if not config.lovat_export_url:
+        return parse_lovat_opponents({}, opponent_teams)
 
     url = config.lovat_export_url.format(
         event_key=event_key,
@@ -215,14 +219,22 @@ def encode_envelope(config: SenderConfig, payload: Dict[str, Any]) -> Dict[str, 
     if len(body.encode("utf-8")) <= config.max_payload_bytes:
         return envelope
 
-    # Fallback to plain JSON payload when compression metadata exceeds envelope limits.
+    # Plain JSON is a last resort only when it still fits the radio payload limit.
     fallback = {
         "type": "pitfusion_next_match_intel_v1",
         "enc": "json",
         "payload": payload,
         "sig": sig,
     }
-    return fallback
+    fallback_size = len(json.dumps(fallback, separators=(",", ":")).encode("utf-8"))
+    if fallback_size <= config.max_payload_bytes:
+        return fallback
+
+    raise ValueError(
+        f"Intel packet exceeds Meshtastic limit ({fallback_size} > "
+        f"{config.max_payload_bytes} bytes); reduce scouting text or raise the configured "
+        "limit only if the selected radio/modem supports it."
+    )
 
 
 def opponent_teams_for_match(config: SenderConfig, next_match: Dict[str, Any]) -> List[str]:
@@ -306,7 +318,14 @@ def run(config: SenderConfig, once: bool = False) -> None:
 
             intel_rows = fetch_lovat_opponents(config, config.tba_event_key, match_key, opponents)
             payload = build_payload(config, next_match, intel_rows)
-            envelope = encode_envelope(config, payload)
+            try:
+                envelope = encode_envelope(config, payload)
+            except ValueError as exc:
+                print(f"[WARN] Skipping oversized intel packet: {exc}")
+                if once:
+                    break
+                time.sleep(config.poll_seconds)
+                continue
 
             transmit(iface, config, envelope)
             print(f"[SEND] match={match_key} opponents={','.join(opponents)} idxToNext={idx}")

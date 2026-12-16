@@ -68,6 +68,21 @@ The bridge and sender include simulator switches for testing without a live radi
 `SENDER_SIMULATOR_MODE=true` plus `SENDER_SIMULATOR_NO_RADIO=true` to exercise the
 transport and validation logic without Meshtastic hardware.
 
+The local bridge only accepts browser requests from `BRIDGE_ALLOWED_ORIGINS` (default:
+the hosted PitFUSION site, localhost development origins, and `null` for a file-opened
+dashboard). Add your exact self-hosted dashboard origin to that comma-separated setting.
+The HTTP `/api/simulate` POST endpoint is disabled unless `BRIDGE_SIMULATOR_MODE=true`.
+If `LOVAT_EXPORT_URL` is missing or unavailable, opponent records are explicitly marked
+unavailable; sample scouting claims are used only when sender simulator mode is enabled.
+
+### Regression tests
+
+Run the bridge/sender regression suite from the repository root:
+
+```powershell
+python -m unittest discover -s tools -p "test_*.py"
+```
+
 ## Credits
 
 Powered by [The Blue Alliance](https://www.thebluealliance.com/) · data from

@@ -1640,7 +1640,7 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
       <label class="setup-label" for="setup-intel-source">Opponent Intel Source</label>
       <select class="setup-select" id="setup-intel-source">
         <option value="internet">Internet</option>
-        <option value="meshtastic">Meshtastic bridge (separate setup required)</option>
+        <option value="meshtastic" disabled>Meshtastic bridge (temporarily disabled in this dev build)</option>
       </select>
       <div class="setup-hint">Internet pulls from the Lovat export configured in the private .env file on this dashboard device. The API key never enters the browser.</div>
     </div>
@@ -2283,7 +2283,9 @@ function selectTheme(t){
 (function restoreSaved(){
   const t = lsGet(LS_TEAM);
   const ev = lsGet(LS_EVENT);
-  const src = (lsGet(LS_INTEL_SOURCE, INTEL_CFG.sourceDefault || 'internet') || 'internet').toLowerCase();
+  let src = (lsGet(LS_INTEL_SOURCE, INTEL_CFG.sourceDefault || 'internet') || 'internet').toLowerCase();
+  // This dev pass uses the direct Internet API path; migrate old bridge selections.
+  if(src==='meshtastic'){ src='internet'; try{localStorage.setItem(LS_INTEL_SOURCE,'internet');}catch(e){} }
   if(t)  document.getElementById('setup-team').value  = t;
   if(ev) document.getElementById('setup-event-manual').value = ev;
   applyAvatar(t || '');

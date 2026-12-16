@@ -1640,9 +1640,9 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
       <label class="setup-label" for="setup-intel-source">Opponent Intel Source</label>
       <select class="setup-select" id="setup-intel-source">
         <option value="internet">Internet</option>
-        <option value="meshtastic">Meshtastic bridge (default)</option>
+        <option value="meshtastic">Meshtastic bridge (separate setup required)</option>
       </select>
-      <div class="setup-hint">Internet pulls from the configured Lovat API endpoint. Meshtastic uses the local bridge endpoint.</div>
+      <div class="setup-hint">Internet pulls from the Lovat export configured in the private .env file on this dashboard device. The API key never enters the browser.</div>
     </div>
 
     <div class="setup-field theme-switcher">
@@ -1957,15 +1957,16 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
       <div id="set-results" style="font-family:var(--fd);font-size:var(--fs-lbl)"></div>
     </div>
 
-    <div id="lovat-popup-overlay" onclick="if(event.target===this)closeLovatPopup()">
-      <div id="lovat-popup-window">
-        <div class="lov-toolbar">
-          <div class="sbl" style="margin:0;border:none">Next Match Lovat Intel</div>
-          <button class="s-btn" onclick="closeLovatPopup()">Close</button>
-        </div>
-        <div class="lov-meta" id="lovat-popup-meta">Waiting for queue timing…</div>
-        <div class="lov-cards" id="lovat-popup-body" style="margin-top:8px"><div class="empty">No intel yet</div></div>
+  </div>
+
+  <div id="lovat-popup-overlay" onclick="if(event.target===this)closeLovatPopup()">
+    <div id="lovat-popup-window">
+      <div class="lov-toolbar">
+        <div class="sbl" style="margin:0;border:none">Next Match Lovat Intel</div>
+        <button class="s-btn" onclick="closeLovatPopup()">Close</button>
       </div>
+      <div class="lov-meta" id="lovat-popup-meta">Waiting for queue timing…</div>
+      <div class="lov-cards" id="lovat-popup-body" style="margin-top:8px"><div class="empty">No intel yet</div></div>
     </div>
   </div>
 
@@ -2014,7 +2015,6 @@ const INTEL_CFG = {
   sourceDefault: typeof LOVAT_INTEL_SOURCE_DEFAULT !== 'undefined' ? String(LOVAT_INTEL_SOURCE_DEFAULT).toLowerCase() : 'meshtastic',
   bridgeEndpoint: typeof LOVAT_INTEL_ENDPOINT !== 'undefined' ? LOVAT_INTEL_ENDPOINT : 'http://localhost:8090/api/next-match-intel',
   internetEndpoint: typeof LOVAT_INTEL_INTERNET_ENDPOINT !== 'undefined' ? LOVAT_INTEL_INTERNET_ENDPOINT : '',
-  internetKey: typeof LOVAT_KEY !== 'undefined' ? LOVAT_KEY : '',
   pollMs: typeof LOVAT_INTEL_POLL_MS !== 'undefined' ? LOVAT_INTEL_POLL_MS : 10000,
   source: 'internet'
 };
@@ -2283,7 +2283,7 @@ function selectTheme(t){
 (function restoreSaved(){
   const t = lsGet(LS_TEAM);
   const ev = lsGet(LS_EVENT);
-  const src = (lsGet(LS_INTEL_SOURCE, INTEL_CFG.sourceDefault || 'meshtastic') || 'meshtastic').toLowerCase();
+  const src = (lsGet(LS_INTEL_SOURCE, INTEL_CFG.sourceDefault || 'internet') || 'internet').toLowerCase();
   if(t)  document.getElementById('setup-team').value  = t;
   if(ev) document.getElementById('setup-event-manual').value = ev;
   applyAvatar(t || '');
@@ -2444,7 +2444,7 @@ function setupLaunch(){
   const teamInput = document.getElementById('setup-team').value.trim();
   const dropVal   = document.getElementById('setup-event-dropdown').value.trim();
   const manualVal = document.getElementById('setup-event-manual').value.trim().toLowerCase();
-  const intelSourceVal = (document.getElementById('setup-intel-source')?.value || INTEL_CFG.sourceDefault || 'meshtastic').toLowerCase();
+  const intelSourceVal = (document.getElementById('setup-intel-source')?.value || INTEL_CFG.sourceDefault || 'internet').toLowerCase();
   const errEl     = document.getElementById('setup-err');
 
   const eventKey = manualVal || dropVal;
@@ -3295,19 +3295,20 @@ async function fetchInternetIntelForMatch(ctx){
   if(!INTEL_CFG.internetEndpoint){
     return {available:false,reason:'internet_not_configured',opponents:[],matchKey:ctx.matchKey,tbaNextMatchKey:ctx.matchKey};
   }
-  const url = new URL(INTEL_CFG.internetEndpoint);
+  // Relative /api/lovat is served by the loopback service on this dashboard device.
+  // Credentials stay in the local server's private .env file and are never sent here.
+  const url = new URL(INTEL_CFG.internetEndpoint, location.origin);
   url.searchParams.set('eventKey', C.event);
   url.searchParams.set('matchKey', ctx.matchKey);
   url.searchParams.set('team', C.team);
   url.searchParams.set('opponents', (ctx.oppTeams||[]).join(','));
-  const headers={};
-  if(INTEL_CFG.internetKey && !/^YOUR_/i.test(INTEL_CFG.internetKey)){
-    headers['X-API-Key']=INTEL_CFG.internetKey;
-    headers['Lovat-Api-Key']=INTEL_CFG.internetKey;
-  }
-  const r=await fetch(url.toString(),{headers,cache:'no-store'});
-  if(!r.ok) throw new Error(String(r.status));
+  const r=await fetch(url.toString(),{cache:'no-store'});
   const data=await r.json();
+  if(!r.ok){
+    const err=new Error(String(r.status));
+    err.reason=data?.reason||'internet_api_error';
+    throw err;
+  }
   return normalizeInternetIntel(data, ctx.matchKey, ctx.oppTeams||[]);
 }
 
@@ -3338,8 +3339,8 @@ async function fetchLovatIntel(){
         try{
           const data=await fetchInternetIntelForMatch(m);
           lovatIntelCache[m.matchKey]={...data,updatedAt:Date.now(),source:'internet'};
-        }catch{
-          lovatIntelCache[m.matchKey]={available:false,reason:'internet_api_error',opponents:[],matchKey:m.matchKey,updatedAt:Date.now(),source:'internet'};
+        }catch(err){
+          lovatIntelCache[m.matchKey]={available:false,reason:err?.reason||'internet_api_error',opponents:[],matchKey:m.matchKey,updatedAt:Date.now(),source:'internet'};
         }
       }));
     }

@@ -2093,7 +2093,7 @@ function resetLovatTestMode(){
 async function testLovatApiConnection(){
   const status=document.getElementById('lovat-test-status');
   const team=String(document.getElementById('lovat-test-team')?.value||'').trim();
-  if(!/^\\d{1,5}$/.test(team)){if(status)status.textContent='Enter a valid numeric FRC team number';return;}
+  if(!/^\d{1,5}$/.test(team)){if(status)status.textContent='Enter a valid numeric FRC team number';return;}
   if(!isLocalLovatTestEnvironment()){if(status)status.textContent='Run the local launcher to test the private proxy';return;}
   if(status)status.textContent='Calling official Lovat API through the local proxy…';
   try{

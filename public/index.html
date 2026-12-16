@@ -1642,7 +1642,7 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
         <option value="internet">Internet</option>
         <option value="meshtastic" disabled>Meshtastic bridge (temporarily disabled in this dev build)</option>
       </select>
-      <div class="setup-hint">Internet pulls from the Lovat export configured in the private .env file on this dashboard device. The API key never enters the browser.</div>
+      <div class="setup-hint">Internet pulls official Lovat scouting averages through this device's private local API proxy. Add your Lovat API key to the repository-root .env file; it never enters the browser.</div>
     </div>
 
     <div class="setup-field theme-switcher">
@@ -2012,7 +2012,7 @@ body.pit-xl .rt th{ font-size:var(--fs-pit) !important; }
 const C={team:'',event:'',nexus:KEYS.nexus||'',tba:KEYS.tba||'',youtube:KEYS.youtube||''};
 const INTEL_CFG = {
   enabled: typeof LOVAT_INTEL_ENABLED !== 'undefined' ? !!LOVAT_INTEL_ENABLED : true,
-  sourceDefault: typeof LOVAT_INTEL_SOURCE_DEFAULT !== 'undefined' ? String(LOVAT_INTEL_SOURCE_DEFAULT).toLowerCase() : 'meshtastic',
+  sourceDefault: typeof LOVAT_INTEL_SOURCE_DEFAULT !== 'undefined' ? String(LOVAT_INTEL_SOURCE_DEFAULT).toLowerCase() : 'internet',
   bridgeEndpoint: typeof LOVAT_INTEL_ENDPOINT !== 'undefined' ? LOVAT_INTEL_ENDPOINT : 'http://localhost:8090/api/next-match-intel',
   internetEndpoint: typeof LOVAT_INTEL_INTERNET_ENDPOINT !== 'undefined' ? LOVAT_INTEL_INTERNET_ENDPOINT : '',
   pollMs: typeof LOVAT_INTEL_POLL_MS !== 'undefined' ? LOVAT_INTEL_POLL_MS : 10000,
@@ -3074,10 +3074,21 @@ function getNextMatchContext(){
   return { matchKey:m.matchKey, opponents:m.oppTeams.slice(0,3) };
 }
 
-function getNextQueueCountdownMs(){
-  if(!nxData?.matches?.length) return null;
+function getNextQueueCountdownMs(expectedMatch){
+  if(!nxData?.matches?.length||!expectedMatch?.raw) return null;
   const SKIP=new Set(['Completed','On field']);
-  const nxt=(nxData.matches||[]).find(m=>!SKIP.has(m.status)&&[...(m.redTeams||[]),...(m.blueTeams||[])].includes(C.team));
+  const raw=expectedMatch.raw;
+  const targetLabel=nl(expectedMatch.label);
+  const targetRed=(raw.alliances?.red?.team_keys||[]).map(k=>String(k).replace(/^frc/,'')).sort();
+  const targetBlue=(raw.alliances?.blue?.team_keys||[]).map(k=>String(k).replace(/^frc/,'')).sort();
+  if(targetRed.length!==3||targetBlue.length!==3) return null;
+  const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
+  const nxt=(nxData.matches||[]).find(m=>{
+    if(SKIP.has(m.status)||nl(m.label)!==targetLabel) return false;
+    const red=(m.redTeams||[]).map(k=>String(k).replace(/^frc/,'')).sort();
+    const blue=(m.blueTeams||[]).map(k=>String(k).replace(/^frc/,'')).sort();
+    return same(red,targetRed)&&same(blue,targetBlue);
+  });
   if(!nxt) return null;
   const qt=nxt.times?.estimatedQueueTime||nxt.times?.actualQueueTime;
   if(!qt) return null;
@@ -3272,7 +3283,7 @@ function openLovatPopup(manual=false){
     meta.textContent='No queue timing data.';
   } else {
     body.innerHTML=renderLovatMatchCard(nxt,true);
-    const ms=getNextQueueCountdownMs();
+    const ms=getNextQueueCountdownMs(nxt);
     const cd=ms==null?'Queue timing unavailable':`Queue in ${Math.max(0,Math.floor(ms/60000))}:${String(Math.max(0,Math.floor(ms/1000)%60)).padStart(2,'0')}`;
     const lu=lovatLastUpdatedAt?` · Updated ${new Date(lovatLastUpdatedAt).toLocaleTimeString()}`:'';
     meta.textContent=`${cd}${lu}`;
@@ -3291,7 +3302,7 @@ function closeLovatPopup(){
 function updateLovatAutoOpen(){
   const badge=document.getElementById('lovat-auto-badge');
   const nxt=getMyUpcomingMatches(1)[0];
-  const ms=getNextQueueCountdownMs();
+  const ms=getNextQueueCountdownMs(nxt);
   if(nxt?.matchKey && lovatAutoPopupMatchKey!==nxt.matchKey){
     lovatAutoPopupMatchKey=nxt.matchKey;
     lovatAutoPopupDismissedMatchKey=null;

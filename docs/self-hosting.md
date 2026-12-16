@@ -87,11 +87,12 @@ this browser. You can reopen this panel any time from the gear icon in the heade
 
 ### 5\. Configure Lovat Internet mode (optional)
 
-Copy `.env.example` to the repository root as `.env`. Set `LOVAT_API_KEY` and the HTTPS
-`LOVAT_EXPORT_URL` provided by your Lovat account. The URL may contain `{event_key}`,
-`{match_key}`, `{team}`, and `{teams}` placeholders, and the export must return an
-`opponents` array or a list of opponent rows. The key stays in `.env`; it is not placed in
-`public/config.js`, browser storage, or frontend requests. Start the app with the launcher
+Copy `.env.example` to the repository root as `.env`. Create an `lvt-` API key in Lovat
+Manager and set `LOVAT_API_KEY`. The local proxy calls Lovat's official
+`/v1/analysis/category/team/{team}` endpoint for each opponent. The key stays in `.env`;
+it is not placed in `public/config.js`, browser storage, or frontend requests. The key's
+account must be on a verified team and have permission to read the scouting sources you
+want included. Lovat's source-team and source-tournament visibility rules still apply. Start the app with the launcher
 so the local `/api/lovat` route is available.
 
 ### 6\. Launch

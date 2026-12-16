@@ -27,15 +27,19 @@ const ROUTES = {
 // the same TBA state, so they still share one entry.
 const CACHE_BUST_PARAM = '_cb';
 
-const ALLOWED_HOSTS = ['pitfusion.com'];
-const ALLOWED_SUFFIXES = ['.pitfusion.com', '.workers.dev', '.pages.dev'];
+const ALLOWED_HOSTS = ['pitfusion.com', 'localhost', '127.0.0.1'];
+const ALLOWED_SUFFIXES = ['.pitfusion.com'];
 
 function originAllowed(request) {
   // Same-origin GETs usually omit Origin — allow those.
   const origin = request.headers.get('Origin');
   if (!origin) return true;
-  let host;
-  try { host = new URL(origin).hostname; } catch { return false; }
+  let parsed;
+  try { parsed = new URL(origin); } catch { return false; }
+  const host = parsed.hostname;
+  const local = host === 'localhost' || host === '127.0.0.1';
+  if (local) return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  if (parsed.protocol !== 'https:') return false;
   return ALLOWED_HOSTS.includes(host) || ALLOWED_SUFFIXES.some((s) => host.endsWith(s));
 }
 

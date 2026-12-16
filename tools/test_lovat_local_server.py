@@ -26,6 +26,7 @@ class LovatLocalProxyTests(unittest.TestCase):
         self.saved = {k: os.environ.get(k) for k in ("LOVAT_API_KEY",)}
         local_server._TEAM_CACHE.clear()
         local_server._LAST_API_REQUEST = 0.0
+        local_server._NEXT_API_REQUEST_AT = 0.0
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -37,6 +38,11 @@ class LovatLocalProxyTests(unittest.TestCase):
 
     def test_requires_lovat_api_key(self):
         os.environ.pop("LOVAT_API_KEY", None)
+        result = local_server._fetch_team_metrics("190")
+        self.assertEqual(result["_error"], "internet_auth_missing")
+
+    def test_rejects_example_key_placeholder(self):
+        os.environ["LOVAT_API_KEY"] = "lvt-your_api_key_here"
         result = local_server._fetch_team_metrics("190")
         self.assertEqual(result["_error"], "internet_auth_missing")
 
@@ -95,6 +101,17 @@ class LovatLocalProxyTests(unittest.TestCase):
         self.assertFalse(body["available"])
         self.assertEqual(body["reason"], "no_lovat_data")
         self.assertEqual(body["opponents"], [])
+
+    def test_empty_opponent_list_is_a_clean_unavailable_state(self):
+        status, body = local_server.fetch_lovat_intel({
+            "eventKey": ["2026test"],
+            "matchKey": ["2026test_qm1"],
+            "team": ["88"],
+            "opponents": [""],
+        })
+        self.assertEqual(status, 200)
+        self.assertFalse(body["available"])
+        self.assertEqual(body["reason"], "no_opponents")
 
     def test_rejects_invalid_team_query(self):
         status, body = local_server.fetch_lovat_intel({

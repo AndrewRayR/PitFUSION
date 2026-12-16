@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request
 
-from local_server import build_lovat_url, fetch_lovat_export
+import local_server
 
 
 class FakeResponse:
@@ -23,7 +23,9 @@ class FakeResponse:
 
 class LovatLocalProxyTests(unittest.TestCase):
     def setUp(self):
-        self.saved = {k: os.environ.get(k) for k in ("LOVAT_EXPORT_URL", "LOVAT_API_KEY")}
+        self.saved = {k: os.environ.get(k) for k in ("LOVAT_API_KEY",)}
+        local_server._TEAM_CACHE.clear()
+        local_server._LAST_API_REQUEST = 0.0
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -31,67 +33,88 @@ class LovatLocalProxyTests(unittest.TestCase):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        local_server._TEAM_CACHE.clear()
 
-    def test_requires_private_export_url_and_key(self):
-        os.environ.pop("LOVAT_EXPORT_URL", None)
+    def test_requires_lovat_api_key(self):
         os.environ.pop("LOVAT_API_KEY", None)
-        status, body = fetch_lovat_export({})
-        self.assertEqual(status, 503)
-        self.assertEqual(body["reason"], "internet_not_configured")
+        result = local_server._fetch_team_metrics("190")
+        self.assertEqual(result["_error"], "internet_auth_missing")
 
-        os.environ["LOVAT_EXPORT_URL"] = "https://lovat.example/export?event={event_key}"
-        status, body = fetch_lovat_export({})
-        self.assertEqual(status, 503)
-        self.assertEqual(body["reason"], "internet_auth_missing")
+    def test_calls_official_lovat_category_endpoint_with_bearer_key(self):
+        os.environ["LOVAT_API_KEY"] = "lvt-private-test-key"
+        payload = {"totalPoints": 42.5, "autoPoints": 11.0, "accuracy": 0.82}
+        with patch("local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
+            result = local_server._fetch_team_metrics("190")
 
-    def test_builds_encoded_https_export_url(self):
-        url = build_lovat_url(
-            "https://lovat.example/export?event={event_key}&match={match_key}&teams={teams}",
-            "2026test",
-            "2026test_qm_1",
-            "88",
-            "190,254,971",
-        )
+        self.assertEqual(result, payload)
+        request = mocked.call_args.args[0]
+        self.assertIsInstance(request, Request)
         self.assertEqual(
-            url,
-            "https://lovat.example/export?event=2026test&match=2026test_qm_1&teams=190%2C254%2C971",
+            request.full_url,
+            "https://api.lovat.app/v1/analysis/category/team/190",
         )
+        self.assertEqual(request.get_header("Authorization"), "Bearer lvt-private-test-key")
+        self.assertNotIn("lvt-private-test-key", request.full_url)
 
-    def test_rejects_non_https_export_url(self):
-        with self.assertRaises(ValueError):
-            build_lovat_url("http://example.com/{event_key}", "2026test", "m1", "88", "190,254,971")
-
-    def test_fetches_json_with_server_side_bearer_key(self):
-        os.environ["LOVAT_EXPORT_URL"] = "https://lovat.example/export?event={event_key}&match={match_key}&teams={teams}"
-        os.environ["LOVAT_API_KEY"] = "private-test-key"
-        payload = {"matchKey": "2026test_qm_1", "opponents": [{"team": 190, "summary": "Test"}]}
+    def test_builds_match_intel_from_official_category_metrics(self):
+        metrics = {
+            "totalPoints": 42.5,
+            "autoPoints": 11.0,
+            "teleopPoints": 25.0,
+            "accuracy": 0.82,
+            "driverAbility": 4.0,
+            "defenseEffectiveness": 3.5,
+        }
         query = {
             "eventKey": ["2026test"],
-            "matchKey": ["2026test_qm_1"],
+            "matchKey": ["2026test_qm1"],
             "team": ["88"],
             "opponents": ["190,254,971"],
         }
-        with patch("local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
-            status, body = fetch_lovat_export(query)
+        with patch("local_server._fetch_team_metrics", return_value=metrics):
+            status, body = local_server.fetch_lovat_intel(query)
 
         self.assertEqual(status, 200)
-        self.assertEqual(body, payload)
-        request = mocked.call_args.args[0]
-        self.assertIsInstance(request, Request)
-        self.assertEqual(request.get_header("Authorization"), "Bearer private-test-key")
-        self.assertNotIn("private-test-key", request.full_url)
+        self.assertTrue(body["available"])
+        self.assertEqual(body["matchKey"], "2026test_qm1")
+        self.assertEqual([row["team"] for row in body["opponents"]], ["190", "254", "971"])
+        self.assertIn("Avg points: 42.5", body["opponents"][0]["summary"])
+        self.assertIn("Accuracy: 0.8", body["opponents"][0]["summary"])
+
+    def test_missing_lovat_data_is_not_fabricated(self):
+        query = {
+            "eventKey": ["2026test"],
+            "matchKey": ["2026test_qm1"],
+            "team": ["88"],
+            "opponents": ["190,254,971"],
+        }
+        with patch("local_server._fetch_team_metrics", return_value={"_error": "no_lovat_data"}):
+            status, body = local_server.fetch_lovat_intel(query)
+
+        self.assertEqual(status, 200)
+        self.assertFalse(body["available"])
+        self.assertEqual(body["reason"], "no_lovat_data")
+        self.assertEqual(body["opponents"], [])
 
     def test_rejects_invalid_team_query(self):
-        os.environ["LOVAT_EXPORT_URL"] = "https://lovat.example/export?event={event_key}"
-        os.environ["LOVAT_API_KEY"] = "private-test-key"
-        status, body = fetch_lovat_export({
+        status, body = local_server.fetch_lovat_intel({
             "eventKey": ["2026test"],
-            "matchKey": ["2026test_qm_1"],
+            "matchKey": ["2026test_qm1"],
             "team": ["88<script>"],
             "opponents": ["190,254,971"],
         })
         self.assertEqual(status, 400)
         self.assertEqual(body["reason"], "invalid_team")
+
+    def test_caches_team_metrics_between_dashboard_polls(self):
+        os.environ["LOVAT_API_KEY"] = "lvt-private-test-key"
+        payload = {"totalPoints": 42.5}
+        with patch("local_server.urlopen", return_value=FakeResponse(json.dumps(payload).encode())) as mocked:
+            first = local_server._fetch_team_metrics("190")
+            second = local_server._fetch_team_metrics("190")
+
+        self.assertEqual(first, second)
+        mocked.assert_called_once()
 
 
 if __name__ == "__main__":

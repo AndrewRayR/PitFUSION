@@ -61,7 +61,7 @@ Browsers block local API calls from `file://` URLs, so you need a simple local w
 
 **Option A — Double-click launcher (Windows):**
 
-Place `Start PitFUSION.bat` in the same folder and double-click it. It starts the server and opens your browser automatically.
+Run `public/Start PitFUSION.bat`. It starts the loopback-only local server and opens your browser automatically. This local server also provides the private `/api/lovat` proxy used by Internet mode.
 
 **Option B — Command line:**
 
@@ -83,7 +83,16 @@ button. Open it, paste your Nexus and Blue Alliance keys (and optionally a YouTu
 key), and use **Run connection check** to confirm they work. Keys are stored only in
 this browser. You can reopen this panel any time from the gear icon in the header.
 
-### 5\. Launch
+### 5\. Configure Lovat Internet mode (optional)
+
+Copy `.env.example` to the repository root as `.env`. Set `LOVAT_API_KEY` and the HTTPS
+`LOVAT_EXPORT_URL` provided by your Lovat account. The URL may contain `{event_key}`,
+`{match_key}`, `{team}`, and `{teams}` placeholders, and the export must return an
+`opponents` array or a list of opponent rows. The key stays in `.env`; it is not placed in
+`public/config.js`, browser storage, or frontend requests. Start the app with the launcher
+so the local `/api/lovat` route is available.
+
+### 6\. Launch
 
 Enter your team number, select your event from the dropdown (it automatically filters
 to events your team is registered at this week), choose a theme, and click **Launch

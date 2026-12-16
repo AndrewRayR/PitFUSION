@@ -55,8 +55,10 @@ optional local **Meshtastic bridge**.
 
 The local service binds only to `127.0.0.1`, validates the browser origin and Host header,
 keeps the Lovat key server-side, and does not enable cross-origin access. The API key must belong to a verified Lovat team and have permission to read the selected
-scouting sources. Lovat applies source-team and source-tournament visibility rules to these
-metrics, so the dashboard only displays data the key's account is authorized to see.
+scouting sources. These are aggregate team metrics across the tournaments and source teams
+allowed by that Lovat account's source filters; configure those filters in Lovat if you want
+the data scoped to a particular event. See the [official Lovat API reference](https://api.lovat.app/v1/doc/)
+and [API guide](https://github.com/HighlanderRobotics/lovat/blob/main/apps/learn/src/content/docs/guides/lovat-api.md).
 
 ### Optional Meshtastic setup
 

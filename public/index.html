@@ -3010,6 +3010,7 @@ function intelWarningMessage(reason){
     internet_forbidden:'Lovat denied access — verify your team and API-key permissions',
     internet_rate_limited:'Lovat rate limit reached — retrying after the cooldown',
     no_lovat_data:'No Lovat scouting data is available for these opponents',
+    no_opponents:'Waiting for TBA to publish the next match teams',
     lovat_bad_request:'Lovat rejected the scouting request parameters',
     lovat_endpoint_not_found:'The Lovat API endpoint was not found',
     internet_api_error:'Internet intel API request failed',
@@ -3090,7 +3091,7 @@ function getNextQueueCountdownMs(expectedMatch){
     return same(red,targetRed)&&same(blue,targetBlue);
   });
   if(!nxt) return null;
-  const qt=nxt.times?.estimatedQueueTime||nxt.times?.actualQueueTime;
+  const qt=nxt.times?.actualQueueTime||nxt.times?.estimatedQueueTime;
   if(!qt) return null;
   return qt-Date.now();
 }
@@ -3174,9 +3175,9 @@ function updateIntelBanner(){
 function renderIntelRows(opponents){
   const rows=(opponents||[]).slice(0,3).map(o=>{
     const tags=(o.tags||[]).slice(0,3).map(t=>`<span class="nm-intel-tag">${e(t)}</span>`).join('');
-    const conf=Number.isFinite(Number(o.confidence)) ? `${Math.round(Number(o.confidence)*100)}%` : 'n/a';
+    const conf=Number.isFinite(Number(o.confidence)) ? `<span style="font-size:.9em;color:var(--text-dim)">Confidence: ${e(Math.round(Number(o.confidence)*100))}%</span>` : '';
     return `<div class="nm-intel-row">
-      <div class="nm-intel-team">Team ${e(o.team||'?')} <span style="font-size:.9em;color:var(--text-dim)">Confidence: ${e(conf)}</span></div>
+      <div class="nm-intel-team">Team ${e(o.team||'?')} ${conf}</div>
       <div class="nm-intel-summary">${e(o.summary||'No summary')}</div>
       ${tags?`<div class="nm-intel-tags">${tags}</div>`:''}
       ${o.notes?`<div class="nm-intel-note">${e(o.notes)}</div>`:''}

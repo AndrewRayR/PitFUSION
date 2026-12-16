@@ -137,6 +137,12 @@ def _fetch_team_metrics(team: str) -> dict[str, Any]:
             result = {"_error": _error_reason(exc.code)}
             if exc.code == 429:
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    error_body = json.loads(exc.read(8192).decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+                    error_body = {}
+                if not (retry_after and retry_after.isdigit()):
+                    retry_after = str(error_body.get("retryAfterSeconds", ""))
                 if retry_after and retry_after.isdigit():
                     result["retryAfterSeconds"] = int(retry_after)
                     _NEXT_API_REQUEST_AT = time.monotonic() + int(retry_after)
@@ -191,7 +197,20 @@ def fetch_lovat_intel(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]
     for opponent_team in opponents_raw.split(","):
         metrics = _fetch_team_metrics(opponent_team)
         if "_error" in metrics:
-            failures.append(str(metrics["_error"]))
+            reason = str(metrics["_error"])
+            failures.append(reason)
+            if reason in {
+                "internet_auth_missing", "internet_unauthorized", "internet_forbidden",
+                "internet_rate_limited", "internet_api_error", "lovat_bad_request",
+                "lovat_endpoint_not_found", "lovat_response_too_large",
+            }:
+                return 200, {
+                    "available": False,
+                    "reason": reason,
+                    "opponents": [],
+                    "matchKey": match_key,
+                    "tbaNextMatchKey": match_key,
+                }
             continue
         opponents.append(_make_opponent(opponent_team, metrics))
 

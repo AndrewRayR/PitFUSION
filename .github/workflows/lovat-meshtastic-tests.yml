@@ -17,3 +17,18 @@ jobs:
           python-version: "3.11"
       - name: Run local Lovat API proxy tests
         run: python -m unittest tools.test_lovat_local_server
+
+      - name: Check frontend and Worker JavaScript syntax
+        run: |
+          node --check worker.js
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\\b[^>]*>(.*?)</script>", html, re.S | re.I)
+          if not scripts:
+              raise SystemExit("No inline JavaScript found in public/index.html")
+          for index, script in enumerate(scripts):
+              Path(f"/tmp/pitfusion-inline-{index}.js").write_text(script, encoding="utf-8")
+          PY
+          for script in /tmp/pitfusion-inline-*.js; do node --check "$script"; done

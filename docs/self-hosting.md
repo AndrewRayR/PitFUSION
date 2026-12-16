@@ -66,11 +66,13 @@ Run `public/Start PitFUSION.bat`. It starts the loopback-only local server and o
 **Option B — Command line:**
 
 ```bash
-# Navigate to your PitFUSION folder, then run:
-python -m http.server 8080
+# From the repository root:
+python tools/local_server.py
 ```
 
-Then open your browser to: **http://localhost:8080/** (the server serves `index.html` automatically)
+Then open your browser to: **http://localhost:8080/**. Use this server rather than
+`python -m http.server` when you want Lovat Internet mode, because the custom local
+server also provides the private `/api/lovat` route.
 
 > \*\*Don't have Python?\*\*
 > Download from \[python.org/downloads](https://www.python.org/downloads/) and run the installer with default settings.

@@ -72,6 +72,10 @@ class BridgeConfig:
     tba_refresh_seconds: int = _int_env("TBA_REFRESH_SECONDS", 30)
     simulator_mode: bool = _bool_env("BRIDGE_SIMULATOR_MODE", False)
     simulator_interval_seconds: int = _int_env("BRIDGE_SIMULATOR_INTERVAL_SECONDS", 20)
+    allowed_origins: str = os.getenv(
+        "BRIDGE_ALLOWED_ORIGINS",
+        "null,http://localhost,http://127.0.0.1",
+    ).strip()
 
 
 @dataclass
@@ -219,14 +223,11 @@ class IntelBridge:
             self.state.last_packet_at = _utc_iso()
 
         if not payload:
+            # An invalid packet is diagnostic information, not a reason to erase the
+            # last authenticated intel snapshot already being shown to the pit.
             with self.state.lock:
-                self.state.available = False
-                self.state.reason = "invalid_payload"
-                self.state.status = "unavailable"
                 self.state.last_signature_valid = False
                 self.state.last_signature_error = "decode_failed"
-                self.state.raw_payload = None
-                self.state.normalized_payload = None
             return
 
         sig_ok, sig_error = self._verify_signature(payload, str(sig))
@@ -236,11 +237,8 @@ class IntelBridge:
             self.state.last_signature_valid = sig_ok
             self.state.last_signature_error = None if sig_ok else (sig_error or "signature_mismatch")
             if not sig_ok:
-                self.state.available = False
-                self.state.reason = self.state.last_signature_error
-                self.state.status = "unavailable"
-                self.state.raw_payload = None
-                self.state.normalized_payload = None
+                # Preserve the last good, authenticated snapshot when an invalid packet
+                # arrives. Keep the failure visible in diagnostics without blanking intel.
                 return
 
             self.state.raw_payload = payload
@@ -421,26 +419,50 @@ class IntelBridge:
 class BridgeHandler(BaseHTTPRequestHandler):
     bridge: IntelBridge = None  # type: ignore
 
+    def _allowed_origins(self) -> set[str]:
+        raw = self.bridge.config.allowed_origins
+        return {item.strip() for item in raw.split(",") if item.strip()}
+
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        # Non-browser clients have no Origin header; browser origins must be explicitly
+        # allow-listed. "null" supports a dashboard opened directly from file://.
+        return origin is None or origin in self._allowed_origins()
+
     def _write_json(self, code: int, obj: Dict[str, Any]) -> None:
         body = json.dumps(obj).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+        origin = self.headers.get("Origin")
+        if origin and origin in self._allowed_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET,OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         self.wfile.write(body)
 
     def do_OPTIONS(self) -> None:  # noqa: N802
+        if not self._origin_allowed():
+            self.send_response(403)
+            self.end_headers()
+            return
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+        origin = self.headers.get("Origin")
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        methods = "GET,OPTIONS,POST" if self.bridge.config.simulator_mode else "GET,OPTIONS"
+        self.send_header("Access-Control-Allow-Methods", methods)
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._origin_allowed():
+            self._write_json(403, {"error": "origin_not_allowed"})
+            return
         if self.path in {"/api/next-match-intel", "/api/health"}:
             self._write_json(200, self.bridge.to_response())
             return
@@ -450,10 +472,19 @@ class BridgeHandler(BaseHTTPRequestHandler):
         if self.path != "/api/simulate":
             self._write_json(404, {"error": "not_found"})
             return
+        if not self.bridge.config.simulator_mode:
+            self._write_json(404, {"error": "simulator_mode_disabled"})
+            return
+        if not self._origin_allowed():
+            self._write_json(403, {"error": "origin_not_allowed"})
+            return
 
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(size) if size > 0 else b"{}"
+            if size <= 0 or size > 16 * 1024:
+                self._write_json(413, {"ok": False, "error": "invalid_content_length"})
+                return
+            raw = self.rfile.read(size)
             envelope = json.loads(raw.decode("utf-8"))
             if not isinstance(envelope, dict):
                 raise ValueError("invalid JSON object")

@@ -17,10 +17,10 @@
 // Configure internet mode in a private/self-hosted environment only.
 // Meshtastic is the default because the included local bridge needs no browser secret.
 const LOVAT_INTEL_ENABLED = true;
-const LOVAT_INTEL_SOURCE_DEFAULT = 'meshtastic'; // 'internet' or 'meshtastic'
+const LOVAT_INTEL_SOURCE_DEFAULT = 'internet'; // local internet proxy is the default
 const LOVAT_INTEL_ENDPOINT = 'http://localhost:8090/api/next-match-intel';
-const LOVAT_INTEL_INTERNET_ENDPOINT = '';
-const LOVAT_KEY = '';
+const LOVAT_INTEL_INTERNET_ENDPOINT = '/api/lovat';
+// No Lovat credential belongs in this public file. The local server reads it from .env.
 const LOVAT_INTEL_POLL_MS = 10000;
 
 // ── EPA Field Definitions by Year ────────────────────────────

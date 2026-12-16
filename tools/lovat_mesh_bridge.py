@@ -74,7 +74,7 @@ class BridgeConfig:
     simulator_interval_seconds: int = _int_env("BRIDGE_SIMULATOR_INTERVAL_SECONDS", 20)
     allowed_origins: str = os.getenv(
         "BRIDGE_ALLOWED_ORIGINS",
-        "null,http://localhost,http://127.0.0.1",
+        "null,http://localhost,http://127.0.0.1,http://localhost:8000,http://127.0.0.1:8000,https://pitfusion.com,https://www.pitfusion.com",
     ).strip()
 
 

@@ -92,7 +92,10 @@ Manager and set `LOVAT_API_KEY`. The local proxy calls Lovat's official
 `/v1/analysis/category/team/{team}` endpoint for each opponent. The key stays in `.env`;
 it is not placed in `public/config.js`, browser storage, or frontend requests. The key's
 account must be on a verified team and have permission to read the scouting sources you
-want included. Lovat's source-team and source-tournament visibility rules still apply. Start the app with the launcher
+want included. The endpoint returns aggregate team category metrics across the source tournaments
+and source teams allowed by the Lovat account; set the account's source filters to scope the
+metrics to the event(s) you intend. See https://api.lovat.app/v1/doc/ for the official API reference.
+Start the app with the launcher
 so the local `/api/lovat` route is available.
 
 ### 6\. Launch

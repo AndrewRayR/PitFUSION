@@ -15,7 +15,7 @@
 // ── Lovat / Meshtastic Opponent Intel (frontend-safe) ─────────
 // The Lovat API key is intentionally NOT stored in this public file.
 // Configure internet mode in a private/self-hosted environment only.
-// Meshtastic is the default because the included local bridge needs no browser secret.
+// Internet mode uses the loopback proxy; the optional bridge remains a separate source.
 const LOVAT_INTEL_ENABLED = true;
 const LOVAT_INTEL_SOURCE_DEFAULT = 'internet'; // local internet proxy is the default
 const LOVAT_INTEL_ENDPOINT = 'http://localhost:8090/api/next-match-intel';

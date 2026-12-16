@@ -4,17 +4,22 @@ set "ROOT=%~dp0.."
 
 echo Starting PitFUSION...
 echo.
-echo Web app: http://localhost:8080/
-echo Intel bridge: http://localhost:8090/api/next-match-intel
+echo Dashboard and private Lovat API proxy: http://localhost:8080/
 echo.
-
-if not exist "%ROOT%\tools\lovat_mesh_bridge.py" (
-  echo [WARN] Lovat bridge is not installed.
-) else (
-  if not exist "%ROOT%\.env" echo [WARN] No .env file found. The bridge will start, but production validation will remain unavailable.
-  start "PitFUSION Intel Bridge" /D "%ROOT%" cmd /k python "tools\lovat_mesh_bridge.py"
+if not exist "%ROOT%\tools\local_server.py" (
+  echo [ERROR] Local server is missing: tools\local_server.py
+  pause
+  exit /b 1
 )
-
+if not exist "%ROOT%\.env" (
+  echo [WARN] No .env file found. The dashboard will start, but Lovat Internet mode will report that it is not configured.
+  echo         Copy .env.example to .env and set LOVAT_EXPORT_URL and LOVAT_API_KEY.
+)
 start "" "http://localhost:8080/"
-python -m http.server 8080 --directory "%ROOT%\public"
-pause
+cd /d "%ROOT%"
+python "tools\local_server.py"
+if errorlevel 1 (
+  echo.
+  echo [ERROR] PitFUSION local server stopped or failed to start.
+  pause
+)
